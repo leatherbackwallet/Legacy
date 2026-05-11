@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuthSession } from "@/hooks/useAuthSession";
@@ -25,6 +26,21 @@ export function ActivityPage() {
 
   if (ws.isLoading || q.isLoading) {
     return <p className="p-4 text-sm text-[var(--color-text-muted)]">Loading…</p>;
+  }
+
+  if (!familyId) {
+    return (
+      <div className="mx-auto flex max-w-lg flex-col gap-3 p-4 safe-pt safe-pb">
+        <h1 className="text-xl font-semibold">Activity</h1>
+        <p className="text-sm text-[var(--color-text-muted)]">
+          Activity appears after you create a workspace on the{" "}
+          <Link className="text-[var(--color-accent)] underline" to="/">
+            Tree
+          </Link>{" "}
+          tab.
+        </p>
+      </div>
+    );
   }
 
   if (q.error) {

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Input } from "@/components/ui/Input";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useFamilyData } from "@/hooks/useFamilyData";
@@ -22,6 +22,7 @@ export function SearchPage() {
     return persons.filter((p) => {
       const hay = [
         p.first_name,
+        p.middle_name,
         p.last_name,
         p.family_name,
         p.maiden_name,
@@ -40,6 +41,21 @@ export function SearchPage() {
 
   if (ws.isLoading || data.isLoading) {
     return <p className="p-4 text-sm text-[var(--color-text-muted)]">Loading…</p>;
+  }
+
+  if (!ws.data?.familyId) {
+    return (
+      <div className="mx-auto flex max-w-lg flex-col gap-3 p-4 safe-pt safe-pb">
+        <h1 className="text-xl font-semibold">Search</h1>
+        <p className="text-sm text-[var(--color-text-muted)]">
+          Create a workspace on the{" "}
+          <Link className="text-[var(--color-accent)] underline" to="/">
+            Tree
+          </Link>{" "}
+          tab first, then you can search people here.
+        </p>
+      </div>
+    );
   }
 
   return (

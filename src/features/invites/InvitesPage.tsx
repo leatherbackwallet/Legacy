@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/Button";
@@ -74,7 +75,22 @@ export function InvitesPage() {
     return <p className="p-4 text-sm text-[var(--color-text-muted)]">Loading…</p>;
   }
 
-  if (!ws.data || !canManageInvites(ws.data.role)) {
+  if (!ws.data) {
+    return (
+      <div className="p-4 safe-pt safe-pb">
+        <h1 className="text-xl font-semibold">Invitations</h1>
+        <p className="mt-2 text-sm text-[var(--color-text-muted)]">
+          Create a workspace on the{" "}
+          <Link className="text-[var(--color-accent)] underline" to="/">
+            Tree
+          </Link>{" "}
+          tab first, then you can invite people here.
+        </p>
+      </div>
+    );
+  }
+
+  if (!canManageInvites(ws.data.role)) {
     return (
       <div className="p-4">
         <p className="text-sm text-[var(--color-text-muted)]">Only the family owner can manage invitations.</p>

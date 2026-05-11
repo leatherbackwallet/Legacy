@@ -34,6 +34,10 @@ export type LineageType = (typeof LINEAGE_TYPES)[number];
 export const LIVING_STATUSES = ["living", "deceased", "unknown"] as const;
 export type LivingStatus = (typeof LIVING_STATUSES)[number];
 
+/** Stored on persons.gender (lowercase text in DB). */
+export const GENDER_OPTIONS = ["male", "female", "other"] as const;
+export type GenderOption = (typeof GENDER_OPTIONS)[number];
+
 export const VISIBILITY_LEVELS = [
   "family",
   "admin_only",

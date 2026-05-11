@@ -2,6 +2,7 @@
  * Named lineages within one workspace: create branches and (owner) assign users to a branch
  * so they may only add/edit people tagged with that branch.
  */
+import { Link } from "react-router-dom";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/Button";
@@ -98,6 +99,21 @@ export function BranchesPage() {
 
   if (ws.isLoading || branchesQ.isLoading) {
     return <p className="p-4 text-sm text-[var(--color-text-muted)]">Loading…</p>;
+  }
+
+  if (!familyId) {
+    return (
+      <div className="mx-auto flex max-w-lg flex-col gap-3 p-4 safe-pt safe-pb">
+        <h1 className="text-xl font-semibold">Family lines</h1>
+        <p className="text-sm text-[var(--color-text-muted)]">
+          Lines are available after you create a workspace on the{" "}
+          <Link className="text-[var(--color-accent)] underline" to="/">
+            Tree
+          </Link>{" "}
+          tab.
+        </p>
+      </div>
+    );
   }
 
   return (

@@ -6,6 +6,9 @@ type ThemeMode = "dark" | "light";
 type UiState = {
   theme: ThemeMode;
   setTheme: (t: ThemeMode) => void;
+  /** Active workspace when the user belongs to more than one `families` row. */
+  activeFamilyId: string | null;
+  setActiveFamilyId: (id: string | null) => void;
   selectedPersonId: string | null;
   setSelectedPersonId: (id: string | null) => void;
   personCreateOpen: boolean;
@@ -23,6 +26,13 @@ export const useUiStore = create<UiState>()(
         set({ theme });
         document.documentElement.classList.toggle("light", theme === "light");
       },
+      activeFamilyId: null,
+      setActiveFamilyId: (activeFamilyId) =>
+        set({
+          activeFamilyId,
+          selectedPersonId: null,
+          treeBranchFilterId: null,
+        }),
       selectedPersonId: null,
       setSelectedPersonId: (selectedPersonId) => set({ selectedPersonId }),
       personCreateOpen: false,

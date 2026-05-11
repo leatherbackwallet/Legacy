@@ -3,7 +3,6 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "@/app/AppShell";
 import { FamilySetupGate } from "@/app/FamilySetupGate";
 import { RequireAuth } from "@/app/RequireAuth";
-import { RequireFamily } from "@/app/RequireFamily";
 import { ActivityPage } from "@/features/activity/ActivityPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { SignupPage } from "@/features/auth/SignupPage";
@@ -35,23 +34,21 @@ export function App() {
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/invite/:token" element={<InviteAcceptPage />} />
       <Route element={<RequireAuth />}>
-        <Route
-          path="/family/setup"
-          element={
-            <FamilySetupGate>
-              <FamilySetupPage />
-            </FamilySetupGate>
-          }
-        />
-        <Route element={<RequireFamily />}>
-          <Route element={<AppShell />}>
-            <Route index element={<FamilyTreePage />} />
-            <Route path="search" element={<SearchPage />} />
-            <Route path="activity" element={<ActivityPage />} />
-            <Route path="invites" element={<InvitesPage />} />
-            <Route path="lines" element={<BranchesPage />} />
-            <Route path="settings" element={<SettingsPage />} />
-          </Route>
+        <Route element={<AppShell />}>
+          <Route
+            path="/family/setup"
+            element={
+              <FamilySetupGate>
+                <FamilySetupPage />
+              </FamilySetupGate>
+            }
+          />
+          <Route index element={<FamilyTreePage />} />
+          <Route path="search" element={<SearchPage />} />
+          <Route path="activity" element={<ActivityPage />} />
+          <Route path="invites" element={<InvitesPage />} />
+          <Route path="lines" element={<BranchesPage />} />
+          <Route path="settings" element={<SettingsPage />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

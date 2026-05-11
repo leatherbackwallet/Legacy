@@ -73,3 +73,15 @@ body {
 .safe-pt {
   padding-top: env(safe-area-inset-top, 0);
 }
+
+/*
+ * Edge labels default under later-sibling nodes; raise the edges layer so labels (and paths)
+ * read above person cards on the family tree.
+ */
+.react-flow .react-flow__edges {
+  z-index: 2;
+}
+.react-flow .react-flow__nodes {
+  position: relative;
+  z-index: 1;
+}

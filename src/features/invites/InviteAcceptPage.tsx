@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/Button";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuthSession } from "@/hooks/useAuthSession";
+import { useUiStore } from "@/stores/uiStore";
 
 export function InviteAcceptPage() {
   const { token } = useParams();
@@ -27,7 +28,9 @@ export function InviteAcceptPage() {
       setError("Invite could not be accepted.");
       return;
     }
-    await qc.invalidateQueries({ queryKey: ["family_workspace", user.id] });
+    await qc.invalidateQueries({ queryKey: ["family_memberships", user.id] });
+    await qc.refetchQueries({ queryKey: ["family_memberships", user.id] });
+    useUiStore.getState().setActiveFamilyId(data);
     nav("/", { replace: true });
   }
 

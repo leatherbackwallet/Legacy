@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { filterFamilyGraphByBranch } from "@/features/tree/graphFilter";
-import type { CoupleRow, PersonRow } from "@/types/database";
+import type { ChildParentRow, CoupleRow, PersonRow } from "@/types/database";
 
 const basePerson = (overrides: Partial<PersonRow>): PersonRow =>
   ({
@@ -49,7 +49,7 @@ describe("filterFamilyGraphByBranch", () => {
     expect(r.persons).toHaveLength(2);
   });
 
-  it("keeps only people in the selected branch and edges inside the set", () => {
+  it("keeps branch-tagged people plus untagged partners linked by an active couple", () => {
     const bid = "11111111-1111-1111-1111-111111111111";
     const p1 = basePerson({ id: "a", primary_branch_id: bid });
     const p2 = basePerson({ id: "b", primary_branch_id: bid });
@@ -87,8 +87,41 @@ describe("filterFamilyGraphByBranch", () => {
       },
     ];
     const r = filterFamilyGraphByBranch([p1, p2, p3], couples, [], bid);
-    expect(r.persons.map((p) => p.id).sort()).toEqual(["a", "b"]);
-    expect(r.couples).toHaveLength(1);
-    expect(r.couples[0]!.id).toBe("cr1");
+    expect(r.persons.map((p) => p.id).sort()).toEqual(["a", "b", "c"]);
+    expect(r.couples.map((c) => c.id).sort()).toEqual(["cr1", "cr2"]);
+  });
+
+  it("includes fully unattached people with no branch tag when a line filter is on", () => {
+    const bid = "33333333-3333-3333-3333-333333333333";
+    const tagged = basePerson({ id: "tagged", primary_branch_id: bid });
+    const floater = basePerson({ id: "solo", primary_branch_id: null, first_name: "Solo", last_name: "X" });
+    const r = filterFamilyGraphByBranch([tagged, floater], [], [], bid);
+    expect(r.persons.map((p) => p.id).sort()).toEqual(["solo", "tagged"]);
+  });
+
+  it("includes untagged parents when a tagged child links to them (line filter)", () => {
+    const bid = "22222222-2222-2222-2222-222222222222";
+    const child = basePerson({ id: "child", primary_branch_id: bid });
+    const pa = basePerson({ id: "pa", primary_branch_id: null });
+    const pb = basePerson({ id: "pb", primary_branch_id: null });
+    const cpr: ChildParentRow[] = [
+      {
+        id: "cpr1",
+        family_id: "f1",
+        child_id: "child",
+        parent1_id: "pa",
+        parent2_id: "pb",
+        parent1_lineage_type: "biological",
+        parent2_lineage_type: "biological",
+        household_type: "nuclear",
+        notes: null,
+        source_ids: [],
+        created_at: "",
+        updated_at: "",
+      },
+    ];
+    const r = filterFamilyGraphByBranch([child, pa, pb], [], cpr, bid);
+    expect(r.persons.map((p) => p.id).sort()).toEqual(["child", "pa", "pb"]);
+    expect(r.childParents).toHaveLength(1);
   });
 });
