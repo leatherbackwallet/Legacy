@@ -3,7 +3,7 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 type Variant = "primary" | "secondary" | "ghost" | "destructive";
 
 const base =
-  "inline-flex min-h-touch min-w-touch items-center justify-center rounded-lg px-4 text-[0.95rem] font-medium transition-colors focus-ring disabled:opacity-50 disabled:pointer-events-none";
+  "touch-manipulation inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl px-3.5 py-2 text-sm font-medium tracking-tight transition-[background,box-shadow,opacity,transform] duration-150 focus-ring disabled:opacity-45 disabled:pointer-events-none active:scale-[0.98] sm:min-h-10 sm:min-w-10 sm:py-0";
 
 const variants: Record<Variant, string> = {
   primary: "bg-[var(--color-accent)] text-[var(--color-accent-foreground)] hover:opacity-90",

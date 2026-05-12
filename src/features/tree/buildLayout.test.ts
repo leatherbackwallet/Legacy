@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildFocusLayout, mergeMainLayoutWithFloating } from "@/features/tree/buildLayout";
+import {
+  buildFocusLayout,
+  buildWorkspaceOverviewLayout,
+  mergeMainLayoutWithFloating,
+} from "@/features/tree/buildLayout";
 import type { ChildParentRow, CoupleRow, PersonRow } from "@/types/database";
 
 const p = (id: string, first: string, last = "X"): PersonRow =>
@@ -88,6 +92,7 @@ describe("buildFocusLayout", () => {
     expect(nodeIds).toContain("me");
     expect(edges.some((e) => e.id === "pc-pa-bro")).toBe(true);
     expect(edges.some((e) => e.id === "pc-mo-bro")).toBe(true);
+    expect(edges.some((e) => e.id === "sib-me-bro")).toBe(true);
   });
 
   it("shows partner beside focus when an active couple exists", () => {
@@ -98,6 +103,34 @@ describe("buildFocusLayout", () => {
     const { nodes, edges } = buildFocusLayout("me", persons, couples, []);
     expect(nodes.map((n) => n.id).sort()).toEqual(["me", "par"]);
     expect(edges.some((e) => e.source === "me" && e.target === "par")).toBe(true);
+  });
+
+  it("shows spouse parents when linked on spouse (e.g. mother-in-law)", () => {
+    const me = p("me", "Me");
+    const wife = p("wife", "Wife");
+    const mil = p("mil", "MIL");
+    const persons = [me, wife, mil];
+    const couples = [couple("c1", "me", "wife")];
+    const cprs = [cpr("wife", "mil", null)];
+    const { nodes, edges } = buildFocusLayout("me", persons, couples, cprs);
+    expect(nodes.some((n) => n.id === "mil")).toBe(true);
+    expect(edges.some((e) => e.id === "pc-sp-inlaw-mil-wife")).toBe(true);
+  });
+
+  it("draws parent–child edges from each listed parent to every child of the focus (not only focus → child)", () => {
+    const dad = p("dad", "Dad");
+    const mom = p("mom", "Mom");
+    const james = p("james", "James");
+    const jose = p("jose", "Jose");
+    const persons = [dad, mom, james, jose];
+    const cprs = [cpr("james", "dad", "mom"), cpr("jose", "dad", "mom")];
+    const couples = [couple("c1", "dad", "mom")];
+    const { edges } = buildFocusLayout("dad", persons, couples, cprs);
+    expect(edges.filter((e) => e.source === "dad" && e.target === "james")).toHaveLength(1);
+    expect(edges.filter((e) => e.source === "mom" && e.target === "james")).toHaveLength(1);
+    expect(edges.filter((e) => e.source === "dad" && e.target === "jose")).toHaveLength(1);
+    expect(edges.filter((e) => e.source === "mom" && e.target === "jose")).toHaveLength(1);
+    expect(edges.some((e) => e.id === "sib-child-james-jose")).toBe(true);
   });
 
   it("adds a grandparent row and co-parent dashed edge when parents share a child but have no couple row", () => {
@@ -124,5 +157,16 @@ describe("buildFocusLayout", () => {
     expect(merged.edges.length).toBe(main.edges.length);
     const soloNode = merged.nodes.find((n) => n.id === "solo");
     expect(soloNode?.data).toMatchObject({ floating: true });
+  });
+});
+
+describe("buildWorkspaceOverviewLayout", () => {
+  it("includes every person and couple edges", () => {
+    const a = p("a", "A");
+    const b = p("b", "B");
+    const couples = [couple("c1", "a", "b")];
+    const { nodes, edges } = buildWorkspaceOverviewLayout([a, b], couples, []);
+    expect(nodes).toHaveLength(2);
+    expect(edges.some((e) => e.id.startsWith("ws-c-"))).toBe(true);
   });
 });

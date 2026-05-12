@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuthSession } from "@/hooks/useAuthSession";
@@ -34,8 +35,9 @@ export function LoginPage() {
   }
 
   return (
-    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 p-4 safe-pt safe-pb">
-      <h1 className="text-2xl font-semibold">Sign in</h1>
+    <div className="mx-auto flex min-h-full max-w-md flex-col gap-4 px-3 safe-pt safe-pb sm:px-4">
+      <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-text)]">Sign in</h1>
+      <Card className="space-y-3">
       <form className="flex flex-col gap-3" onSubmit={onSubmit} noValidate>
         <label className="flex flex-col gap-1 text-sm">
           <span className="text-[var(--color-text-muted)]">Email</span>
@@ -66,6 +68,7 @@ export function LoginPage() {
           {busy ? "Signing in…" : "Sign in"}
         </Button>
       </form>
+      </Card>
       <p className="text-sm text-[var(--color-text-muted)]">
         New here?{" "}
         <Link className="text-[var(--color-accent)] underline" to="/signup">

@@ -14,6 +14,8 @@ import { SearchPage } from "@/features/search/SearchPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { BranchesPage } from "@/features/branches/BranchesPage";
 import { FamilyTreePage } from "@/features/tree/FamilyTreePage";
+import { WorkspaceAdminPage } from "@/features/admin/WorkspaceAdminPage";
+import { RequireFamilyOwner } from "@/app/RequireFamilyOwner";
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
 import { useUiStore } from "@/stores/uiStore";
 
@@ -49,6 +51,14 @@ export function App() {
           <Route path="invites" element={<InvitesPage />} />
           <Route path="lines" element={<BranchesPage />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route
+            path="admin"
+            element={
+              <RequireFamilyOwner>
+                <WorkspaceAdminPage />
+              </RequireFamilyOwner>
+            }
+          />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

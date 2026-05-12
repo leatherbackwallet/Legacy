@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { BottomSheet } from "@/components/ui/BottomSheet";
+import { SidePanel } from "@/components/ui/SidePanel";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
@@ -18,17 +18,33 @@ import { writeAuditLog } from "@/lib/auditLog";
 import { orderedPersonPair } from "@/lib/coupleOrder";
 import { displayNameForPerson } from "@/lib/displayName";
 import { nextParentSlot, type ParentKind } from "@/lib/parentCprSlot";
+import { personContextPatchForLink } from "@/lib/relationshipPersonContext";
 import { supabase } from "@/lib/supabaseClient";
+import { PersonLifeTimeline } from "@/features/person/PersonLifeTimeline";
+import { PersonLinkedRelationsPanel } from "@/features/person/PersonLinkedRelationsPanel";
+import { PersonPhotosSection } from "@/features/person/PersonPhotosSection";
 import { PersonModalFamilyNameField } from "@/features/person/PersonModalFamilyNameField";
 import { PersonModalPersonPick } from "@/features/person/PersonModalPersonPick";
 import { personFormSchema, type PersonFormValues } from "@/features/person/personSchema";
 import type { ChildParentRow, CoupleRow, FamilyBranchRow, PersonRow } from "@/types/database";
-import { canAddPerson, canDeletePerson, canEditTree } from "@/utils/role";
+import { usePersonEditAccess } from "@/hooks/usePersonEditAccess";
+import { canAddPerson, canEditTree, canManageFamilyRelations } from "@/utils/role";
 import type { FamilyRole } from "@/hooks/useFamilyWorkspace";
+
+/** Split typed full name: last word → legal last name, everything before → first name(s). */
+function splitLooseFullName(raw: string): { first: string; last: string } {
+  const t = raw.trim().replace(/\s+/g, " ");
+  if (!t) return { first: "", last: "" };
+  const idx = t.lastIndexOf(" ");
+  if (idx === -1) return { first: t, last: "" };
+  return { first: t.slice(0, idx).trim(), last: t.slice(idx + 1).trim() };
+}
 
 type PersonSheetProps = {
   open: boolean;
   onClose: () => void;
+  /** After a successful delete, clear tree selection (edit sheet closes via store when selection is cleared). */
+  onPersonDeleted?: () => void;
   familyId: string;
   userId: string;
   role: FamilyRole;
@@ -91,6 +107,7 @@ function toForm(p: PersonRow): PersonFormValues {
 export function PersonSheet({
   open,
   onClose,
+  onPersonDeleted,
   familyId,
   userId,
   role,
@@ -124,9 +141,15 @@ export function PersonSheet({
   const [parentPickId, setParentPickId] = useState<string | null>(null);
   const [siblingPickId, setSiblingPickId] = useState<string | null>(null);
   const [spouseSearch, setSpouseSearch] = useState("");
+  const [spouseCreatingNew, setSpouseCreatingNew] = useState(false);
+  const [spouseNewFirst, setSpouseNewFirst] = useState("");
+  const [spouseNewLast, setSpouseNewLast] = useState("");
   const [childFamilyName, setChildFamilyName] = useState("");
   const [parentFamilyName, setParentFamilyName] = useState("");
   const [siblingFamilyName, setSiblingFamilyName] = useState("");
+  const [accessReqEdit, setAccessReqEdit] = useState(true);
+  const [accessReqDelete, setAccessReqDelete] = useState(false);
+  const [accessReqMessage, setAccessReqMessage] = useState("");
 
   const familyNameListId = useId();
   const childFamilyNameListId = useId();
@@ -176,6 +199,71 @@ export function PersonSheet({
 
   const siblingExcludedIds = useMemo(() => (person ? [person.id] : []), [person]);
 
+  const existingRelationCalloutClass =
+    "rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] p-2.5 text-xs";
+
+  const activePartnersDetail = useMemo(() => {
+    if (!person) return [];
+    return couples
+      .filter((c) => c.status === "active" && (c.person1_id === person.id || c.person2_id === person.id))
+      .map((c) => {
+        const otherId = c.person1_id === person.id ? c.person2_id : c.person1_id;
+        const partner = persons.find((p) => p.id === otherId) ?? null;
+        return { couple: c, partner };
+      });
+  }, [person, couples, persons]);
+
+  const childrenLinkedToPerson = useMemo(() => {
+    if (!person) return [];
+    const rows = childParents.filter((c) => c.parent1_id === person.id || c.parent2_id === person.id);
+    const out: PersonRow[] = [];
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const ch = persons.find((p) => p.id === r.child_id);
+      if (ch && !seen.has(ch.id)) {
+        seen.add(ch.id);
+        out.push(ch);
+      }
+    }
+    return out.sort((a, b) => displayNameForPerson(a).localeCompare(displayNameForPerson(b), undefined, { sensitivity: "base" }));
+  }, [person, childParents, persons]);
+
+  const parentSlotsDisplay = useMemo(() => {
+    if (!myChildParentRow) return { slot1: null as PersonRow | null, slot2: null as PersonRow | null };
+    const slot1 = myChildParentRow.parent1_id
+      ? (persons.find((p) => p.id === myChildParentRow.parent1_id) ?? null)
+      : null;
+    const slot2 = myChildParentRow.parent2_id
+      ? (persons.find((p) => p.id === myChildParentRow.parent2_id) ?? null)
+      : null;
+    return { slot1, slot2 };
+  }, [myChildParentRow, persons]);
+
+  const canAddParentInModal = useMemo(() => {
+    try {
+      nextParentSlot(myChildParentRow, parentKind);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [myChildParentRow, parentKind]);
+
+  const siblingPersonsSameParents = useMemo(() => {
+    if (!person || !myChildParentRow) return [];
+    const a = myChildParentRow.parent1_id;
+    const b = myChildParentRow.parent2_id;
+    return childParents
+      .filter((c) => c.child_id !== person.id && c.parent1_id === a && c.parent2_id === b)
+      .map((c) => persons.find((p) => p.id === c.child_id))
+      .filter((p): p is PersonRow => Boolean(p))
+      .sort((a, b) => displayNameForPerson(a).localeCompare(displayNameForPerson(b), undefined, { sensitivity: "base" }));
+  }, [person, myChildParentRow, childParents, persons]);
+
+  const pickedChildAlreadyHasParents = useMemo(
+    () => Boolean(childPickId && childParents.some((c) => c.child_id === childPickId)),
+    [childPickId, childParents],
+  );
+
   useEffect(() => {
     if (!open) return;
     if (mode === "edit" && person) form.reset(toForm(person));
@@ -189,9 +277,66 @@ export function PersonSheet({
     }
   }, [open, mode, role, restrictedBranchIds, form]);
 
-  const editableFields = mode === "create" ? canAddPerson(role) : canEditTree(role);
-  const canSaveForm = mode === "create" ? canAddPerson(role) : canEditTree(role);
-  const canMutateRelations = canEditTree(role);
+  const isOwner = role === "owner";
+  const personIdForAccess = open && mode === "edit" && person?.id ? person.id : undefined;
+  const editAccess = usePersonEditAccess({
+    familyId,
+    userId,
+    personId: personIdForAccess,
+    role,
+    enabled: open && mode === "edit",
+  });
+  const accessGrantsResolved =
+    isOwner || mode !== "edit" || !person || !open ? true : !editAccess.isLoading;
+  const canSaveForm =
+    mode === "create"
+      ? canAddPerson(role)
+      : !accessGrantsResolved
+        ? false
+        : isOwner || Boolean(editAccess.activeGrant?.can_edit);
+  const editableFields = canSaveForm;
+  const canMutateRelations =
+    mode === "create"
+      ? canEditTree(role)
+      : !accessGrantsResolved
+        ? false
+        : isOwner || Boolean(editAccess.activeGrant?.can_edit);
+  const canDeleteThisPerson =
+    mode === "edit" && person && accessGrantsResolved && (isOwner || Boolean(editAccess.activeGrant?.can_delete));
+
+  const submitAccessRequestMutation = useMutation({
+    mutationFn: async () => {
+      if (!person || isOwner) throw new Error("Cannot request.");
+      if (!accessReqEdit && !accessReqDelete) throw new Error("Choose edit and/or delete access.");
+      const msg = accessReqMessage.trim();
+      const { error } = await supabase.from("person_edit_access_requests").insert({
+        family_id: familyId,
+        person_id: person.id,
+        requester_id: userId,
+        request_edit: accessReqEdit,
+        request_delete: accessReqDelete,
+        message: msg.length > 0 ? msg : null,
+      });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["person_edit_access_requests"] });
+      await qc.invalidateQueries({ queryKey: ["person_edit_grants"] });
+      setAccessReqMessage("");
+    },
+    onError: (e: Error) => setError(e.message),
+  });
+
+  const cancelAccessRequestMutation = useMutation({
+    mutationFn: async (requestId: string) => {
+      const { error } = await supabase.rpc("cancel_person_edit_request", { p_request_id: requestId });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["person_edit_access_requests"] });
+    },
+    onError: (e: Error) => setError(e.message),
+  });
 
   const saveMutation = useMutation({
     mutationFn: async (values: PersonFormValues) => {
@@ -269,7 +414,7 @@ export function PersonSheet({
   const deleteMutation = useMutation({
     mutationFn: async () => {
       if (!person) throw new Error("No person");
-      if (!canDeletePerson(role)) throw new Error("No permission to delete.");
+      if (!canDeleteThisPerson) throw new Error("No permission to delete.");
       await writeAuditLog({
         familyId,
         actionType: "delete",
@@ -283,6 +428,7 @@ export function PersonSheet({
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["family_data", familyId] });
       setDeleteOpen(false);
+      onPersonDeleted?.();
       onClose();
     },
     onError: (e: Error) => setError(e.message),
@@ -290,8 +436,45 @@ export function PersonSheet({
 
   const spouseMutation = useMutation({
     mutationFn: async () => {
-      if (!person || !spouseTarget) throw new Error("Pick a partner.");
-      const [p1, p2] = orderedPersonPair(person.id, spouseTarget);
+      if (!person) throw new Error("No person.");
+      let partnerId = spouseTarget;
+      let partnerRow: PersonRow | null = null;
+
+      if (spouseCreatingNew) {
+        const fn = spouseNewFirst.trim();
+        const ln = spouseNewLast.trim();
+        if (!fn) throw new Error("Enter the new partner’s first name.");
+        const partnerClan = person.family_name?.trim() || null;
+        const { data: newP, error: errIns } = await supabase
+          .from("persons")
+          .insert({
+            family_id: familyId,
+            first_name: fn,
+            last_name: ln,
+            family_name: partnerClan,
+            primary_branch_id: person.primary_branch_id ?? null,
+            created_by: userId,
+            updated_by: userId,
+          })
+          .select("*")
+          .single();
+        if (errIns) throw errIns;
+        if (!newP) throw new Error("Could not create partner profile.");
+        partnerId = newP.id;
+        partnerRow = newP;
+        await writeAuditLog({
+          familyId,
+          actionType: "insert",
+          targetType: "person",
+          targetId: newP.id,
+          afterJson: newP,
+        });
+      } else {
+        if (!partnerId) throw new Error("Pick a partner or add a new person.");
+        partnerRow = persons.find((x) => x.id === partnerId) ?? null;
+      }
+
+      const [p1, p2] = orderedPersonPair(person.id, partnerId);
       const { data, error: err } = await supabase
         .from("couple_relationships")
         .insert({
@@ -312,12 +495,40 @@ export function PersonSheet({
           targetId: data.id,
         });
       }
+      if (partnerRow) {
+        const ctxPatch = personContextPatchForLink({
+          target: partnerRow,
+          focus: person,
+        });
+        if (ctxPatch) {
+          const beforeCtx = {
+            primary_branch_id: partnerRow.primary_branch_id,
+            family_name: partnerRow.family_name,
+          };
+          const { error: errCtx } = await supabase
+            .from("persons")
+            .update({ ...ctxPatch, updated_by: userId })
+            .eq("id", partnerId);
+          if (errCtx) throw errCtx;
+          await writeAuditLog({
+            familyId,
+            actionType: "update",
+            targetType: "person",
+            targetId: partnerId,
+            beforeJson: beforeCtx,
+            afterJson: ctxPatch,
+          });
+        }
+      }
     },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["family_data", familyId] });
       setSpouseOpen(false);
       setSpouseTarget("");
       setSpouseSearch("");
+      setSpouseCreatingNew(false);
+      setSpouseNewFirst("");
+      setSpouseNewLast("");
     },
     onError: (e: Error) => setError(e.message),
   });
@@ -360,17 +571,46 @@ export function PersonSheet({
             targetId: cpr.id,
           });
         }
+        const linkedChild = persons.find((x) => x.id === childPickId);
+        if (linkedChild) {
+          const ctxPatch = personContextPatchForLink({
+            target: linkedChild,
+            focus: person,
+            preferredFamilyName: childFamilyName,
+          });
+          if (ctxPatch) {
+            const beforeCtx = {
+              primary_branch_id: linkedChild.primary_branch_id,
+              family_name: linkedChild.family_name,
+            };
+            const { error: errCtx } = await supabase
+              .from("persons")
+              .update({ ...ctxPatch, updated_by: userId })
+              .eq("id", childPickId);
+            if (errCtx) throw errCtx;
+            await writeAuditLog({
+              familyId,
+              actionType: "update",
+              targetType: "person",
+              targetId: childPickId,
+              beforeJson: beforeCtx,
+              afterJson: ctxPatch,
+            });
+          }
+        }
         return;
       }
 
       if (!childFirst.trim() || !childLast.trim()) throw new Error("Enter first and last name, or pick someone.");
+      const childClan =
+        childFamilyName.trim() || person.family_name?.trim() || null;
       const { data: child, error: errChild } = await supabase
         .from("persons")
         .insert({
           family_id: familyId,
           first_name: childFirst.trim(),
           last_name: childLast.trim(),
-          family_name: childFamilyName.trim() ? childFamilyName.trim() : null,
+          family_name: childClan,
           primary_branch_id: person.primary_branch_id ?? null,
           created_by: userId,
           updated_by: userId,
@@ -481,18 +721,33 @@ export function PersonSheet({
             await bumpHouseholdIfTwoParents(cpr.id);
           }
           const linkedBefore = persons.find((x) => x.id === linkParentId);
-          const { error: errG } = await supabase
-            .from("persons")
-            .update({ gender: parentGender, updated_by: userId })
-            .eq("id", linkParentId);
+          const ctxPatch =
+            linkedBefore &&
+            personContextPatchForLink({
+              target: linkedBefore,
+              focus: person,
+              preferredFamilyName: parentFamilyName,
+            });
+          const rowUpdate = {
+            gender: parentGender,
+            updated_by: userId,
+            ...(ctxPatch ?? {}),
+          };
+          const { error: errG } = await supabase.from("persons").update(rowUpdate).eq("id", linkParentId);
           if (errG) throw errG;
           await writeAuditLog({
             familyId,
             actionType: "update",
             targetType: "person",
             targetId: linkParentId,
-            beforeJson: linkedBefore ? { gender: linkedBefore.gender } : undefined,
-            afterJson: { gender: parentGender },
+            beforeJson: linkedBefore
+              ? {
+                  gender: linkedBefore.gender,
+                  primary_branch_id: linkedBefore.primary_branch_id,
+                  family_name: linkedBefore.family_name,
+                }
+              : undefined,
+            afterJson: { gender: parentGender, ...(ctxPatch ?? {}) },
           });
           return;
         }
@@ -504,30 +759,47 @@ export function PersonSheet({
         if (errU) throw errU;
         await bumpHouseholdIfTwoParents(existing.id);
         const linkedBefore2 = persons.find((x) => x.id === linkParentId);
-        const { error: errG2 } = await supabase
-          .from("persons")
-          .update({ gender: parentGender, updated_by: userId })
-          .eq("id", linkParentId);
+        const ctxPatch2 =
+          linkedBefore2 &&
+          personContextPatchForLink({
+            target: linkedBefore2,
+            focus: person,
+            preferredFamilyName: parentFamilyName,
+          });
+        const rowUpdate2 = {
+          gender: parentGender,
+          updated_by: userId,
+          ...(ctxPatch2 ?? {}),
+        };
+        const { error: errG2 } = await supabase.from("persons").update(rowUpdate2).eq("id", linkParentId);
         if (errG2) throw errG2;
         await writeAuditLog({
           familyId,
           actionType: "update",
           targetType: "person",
           targetId: linkParentId,
-          beforeJson: linkedBefore2 ? { gender: linkedBefore2.gender } : undefined,
-          afterJson: { gender: parentGender },
+          beforeJson: linkedBefore2
+            ? {
+                gender: linkedBefore2.gender,
+                primary_branch_id: linkedBefore2.primary_branch_id,
+                family_name: linkedBefore2.family_name,
+              }
+            : undefined,
+          afterJson: { gender: parentGender, ...(ctxPatch2 ?? {}) },
         });
         return;
       }
 
       if (!parentFirst.trim() || !parentLast.trim()) throw new Error("Enter first and last name, or pick someone.");
+      const parentClan =
+        parentFamilyName.trim() || person.family_name?.trim() || null;
       const { data: parent, error: errP } = await supabase
         .from("persons")
         .insert({
           family_id: familyId,
           first_name: parentFirst.trim(),
           last_name: parentLast.trim(),
-          family_name: parentFamilyName.trim() ? parentFamilyName.trim() : null,
+          family_name: parentClan,
           gender: parentGender,
           primary_branch_id: person.primary_branch_id ?? null,
           created_by: userId,
@@ -643,30 +915,47 @@ export function PersonSheet({
           });
         }
         const sibBefore = persons.find((x) => x.id === siblingPickId);
-        const { error: errG } = await supabase
-          .from("persons")
-          .update({ gender: siblingRoleGender, updated_by: userId })
-          .eq("id", siblingPickId);
+        const ctxPatch =
+          sibBefore &&
+          personContextPatchForLink({
+            target: sibBefore,
+            focus: person,
+            preferredFamilyName: siblingFamilyName,
+          });
+        const rowUpdate = {
+          gender: siblingRoleGender,
+          updated_by: userId,
+          ...(ctxPatch ?? {}),
+        };
+        const { error: errG } = await supabase.from("persons").update(rowUpdate).eq("id", siblingPickId);
         if (errG) throw errG;
         await writeAuditLog({
           familyId,
           actionType: "update",
           targetType: "person",
           targetId: siblingPickId,
-          beforeJson: sibBefore ? { gender: sibBefore.gender } : undefined,
-          afterJson: { gender: siblingRoleGender },
+          beforeJson: sibBefore
+            ? {
+                gender: sibBefore.gender,
+                primary_branch_id: sibBefore.primary_branch_id,
+                family_name: sibBefore.family_name,
+              }
+            : undefined,
+          afterJson: { gender: siblingRoleGender, ...(ctxPatch ?? {}) },
         });
         return;
       }
 
       if (!siblingFirst.trim() || !siblingLast.trim()) throw new Error("Enter first and last name, or pick someone.");
+      const siblingClan =
+        siblingFamilyName.trim() || person.family_name?.trim() || null;
       const { data: sib, error: errS } = await supabase
         .from("persons")
         .insert({
           family_id: familyId,
           first_name: siblingFirst.trim(),
           last_name: siblingLast.trim(),
-          family_name: siblingFamilyName.trim() ? siblingFamilyName.trim() : null,
+          family_name: siblingClan,
           gender: siblingRoleGender,
           primary_branch_id: person.primary_branch_id ?? null,
           created_by: userId,
@@ -753,39 +1042,11 @@ export function PersonSheet({
     return filtered.slice(0, 12);
   }, [spouseOptions, spouseSearch]);
 
-  async function onPickPhoto(file: File) {
-    if (!person || !canMutateRelations) return;
-    const path = `${familyId}/${person.id}/${crypto.randomUUID()}-${file.name}`;
-    const { error: upErr } = await supabase.storage.from("avatars").upload(path, file, {
-      upsert: true,
-      contentType: file.type,
-    });
-    if (upErr) {
-      setError(upErr.message);
-      return;
-    }
-    const { data: pub } = supabase.storage.from("avatars").getPublicUrl(path);
-    const url = pub.publicUrl;
-    const { error: err } = await supabase.from("persons").update({ profile_photo_url: url }).eq("id", person.id);
-    if (err) {
-      setError(err.message);
-      return;
-    }
-    await writeAuditLog({
-      familyId,
-      actionType: "update",
-      targetType: "person",
-      targetId: person.id,
-      afterJson: { profile_photo_url: url },
-    });
-    await qc.invalidateQueries({ queryKey: ["family_data", familyId] });
-  }
-
   const title = mode === "create" ? "Add person" : person ? displayNameForPerson(person) : "Person";
 
   return (
     <>
-      <BottomSheet
+      <SidePanel
         open={open}
         title={title}
         onClose={onClose}
@@ -814,14 +1075,89 @@ export function PersonSheet({
             {error}
           </p>
         ) : null}
+        {mode === "edit" && person && !isOwner && accessGrantsResolved && !editAccess.activeGrant?.can_edit ? (
+          <div className="mb-3 space-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 text-sm">
+            {editAccess.pendingRequest ? (
+              <>
+                <p className="text-[var(--color-text)]">
+                  Your request to change this profile is pending. The workspace owner is notified under Activity.
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="!min-h-8 text-xs"
+                  disabled={cancelAccessRequestMutation.isPending}
+                  onClick={() => {
+                    setError(null);
+                    cancelAccessRequestMutation.mutate(editAccess.pendingRequest!.id);
+                  }}
+                >
+                  {cancelAccessRequestMutation.isPending ? "Cancelling…" : "Withdraw request"}
+                </Button>
+              </>
+            ) : (
+              <>
+                <p className="font-medium text-[var(--color-text)]">Request access</p>
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  The workspace owner can grant edit and/or delete for this person only. Optional message below is sent
+                  with your request.
+                </p>
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={accessReqEdit}
+                    onChange={(e) => setAccessReqEdit(e.target.checked)}
+                  />
+                  Edit this profile (fields, relationships, photos)
+                </label>
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={accessReqDelete}
+                    onChange={(e) => setAccessReqDelete(e.target.checked)}
+                  />
+                  Delete this person
+                </label>
+                <label className="flex flex-col gap-1 text-xs">
+                  <span className="text-[var(--color-text-muted)]">Message (optional)</span>
+                  <textarea
+                    className="min-h-[4.5rem] rounded-md border border-[var(--color-border)] bg-[var(--color-surface-0)] p-2 text-[var(--color-text)]"
+                    value={accessReqMessage}
+                    onChange={(e) => setAccessReqMessage(e.target.value)}
+                    maxLength={500}
+                  />
+                </label>
+                <Button
+                  type="button"
+                  variant="primary"
+                  className="!min-h-8 text-xs"
+                  disabled={
+                    submitAccessRequestMutation.isPending || (!accessReqEdit && !accessReqDelete)
+                  }
+                  onClick={() => {
+                    setError(null);
+                    submitAccessRequestMutation.mutate();
+                  }}
+                >
+                  {submitAccessRequestMutation.isPending ? "Sending…" : "Send request"}
+                </Button>
+              </>
+            )}
+          </div>
+        ) : null}
         {mode === "edit" && person && canMutateRelations ? (
-          <div className="flex flex-wrap gap-2">
+          <div className="touch-manipulation flex flex-wrap gap-2 [&_button]:h-10 [&_button]:!min-h-10 [&_button]:!min-w-0 [&_button]:shrink-0 [&_button]:rounded-xl [&_button]:px-3 [&_button]:py-0 [&_button]:text-xs [&_button]:font-medium sm:[&_button]:h-7 sm:[&_button]:!min-h-0 sm:[&_button]:rounded-md sm:[&_button]:px-2.5">
             <Button
               type="button"
               variant="secondary"
               onClick={() => {
+                setError(null);
+                spouseMutation.reset();
                 setSpouseSearch("");
                 setSpouseTarget("");
+                setSpouseCreatingNew(false);
+                setSpouseNewFirst("");
+                setSpouseNewLast("");
                 setSpouseOpen(true);
               }}
             >
@@ -831,6 +1167,8 @@ export function PersonSheet({
               type="button"
               variant="secondary"
               onClick={() => {
+                setError(null);
+                childMutation.reset();
                 setChildFamilyName(person.family_name?.trim() ?? "");
                 setChildOpen(true);
               }}
@@ -841,6 +1179,8 @@ export function PersonSheet({
               type="button"
               variant="secondary"
               onClick={() => {
+                setError(null);
+                parentMutation.reset();
                 setParentKind("father");
                 setParentFamilyName(person.family_name?.trim() ?? "");
                 setParentOpen(true);
@@ -852,6 +1192,8 @@ export function PersonSheet({
               type="button"
               variant="secondary"
               onClick={() => {
+                setError(null);
+                parentMutation.reset();
                 setParentKind("mother");
                 setParentFamilyName(person.family_name?.trim() ?? "");
                 setParentOpen(true);
@@ -869,6 +1211,8 @@ export function PersonSheet({
                   : "Link at least one parent to this profile first. A brother or sister uses the same parents as you unless you change their parent set on their profile."
               }
               onClick={() => {
+                setError(null);
+                siblingMutation.reset();
                 setSiblingKind("brother");
                 setSiblingFamilyName(person.family_name?.trim() ?? "");
                 setSiblingOpen(true);
@@ -886,6 +1230,8 @@ export function PersonSheet({
                   : "Link at least one parent to this profile first. A brother or sister uses the same parents as you unless you change their parent set on their profile."
               }
               onClick={() => {
+                setError(null);
+                siblingMutation.reset();
                 setSiblingKind("sister");
                 setSiblingFamilyName(person.family_name?.trim() ?? "");
                 setSiblingOpen(true);
@@ -893,22 +1239,36 @@ export function PersonSheet({
             >
               Add sister
             </Button>
-            {canDeletePerson(role) ? (
+            {canDeleteThisPerson ? (
               <Button type="button" variant="destructive" onClick={() => setDeleteOpen(true)}>
                 Delete…
               </Button>
             ) : null}
           </div>
         ) : null}
-        {mode === "edit" && person && canMutateRelations ? (
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-[var(--color-text-muted)]">Profile photo</span>
-            <Input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void onPickPhoto(f);
-            }} />
-          </label>
+        {mode === "edit" && person ? (
+          <PersonLifeTimeline person={person} persons={persons} couples={couples} childParents={childParents} />
         ) : null}
+        {mode === "edit" && person ? (
+          <PersonLinkedRelationsPanel
+            familyId={familyId}
+            person={person}
+            persons={persons}
+            couples={couples}
+            childParents={childParents}
+            canEditOrRemoveRelations={canManageFamilyRelations(role)}
+            onError={(msg) => setError(msg)}
+          />
+        ) : null}
+        <PersonPhotosSection
+          mode={mode}
+          person={person}
+          familyId={familyId}
+          userId={userId}
+          canMutate={Boolean(mode === "edit" && person && canMutateRelations)}
+          canRemoveGallery={Boolean(mode === "edit" && person && canDeleteThisPerson)}
+          onError={(msg) => setError(msg)}
+        />
         <form className="space-y-3" onSubmit={(e) => e.preventDefault()}>
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-[var(--color-text-muted)]">First name</span>
@@ -1016,7 +1376,7 @@ export function PersonSheet({
             />
           </label>
         </form>
-      </BottomSheet>
+      </SidePanel>
 
       <Modal open={deleteOpen} title="Delete person?" onClose={() => setDeleteOpen(false)}>
         <div className="space-y-3 text-sm">
@@ -1054,9 +1414,43 @@ export function PersonSheet({
           setSpouseOpen(false);
           setSpouseTarget("");
           setSpouseSearch("");
+          setSpouseCreatingNew(false);
+          setSpouseNewFirst("");
+          setSpouseNewLast("");
+          spouseMutation.reset();
         }}
       >
         <div className="space-y-3 text-sm">
+          {activePartnersDetail.length > 0 ? (
+            <div className={existingRelationCalloutClass}>
+              <p className="font-medium text-[var(--color-text)]">Partner link(s) on this profile</p>
+              <ul className="mt-1 list-inside list-disc space-y-0.5 text-[var(--color-text-muted)]">
+                {activePartnersDetail.map(({ couple, partner }) => (
+                  <li key={couple.id}>
+                    <span className="text-[var(--color-text)]">
+                      {couple.relationship_type.replaceAll("_", " ")}
+                    </span>
+                    {partner ? `: ${displayNameForPerson(partner)}` : ""}
+                  </li>
+                ))}
+              </ul>
+              {spouseOptions.length > 0 ? (
+                <p className="mt-2 text-[var(--color-text-muted)]">
+                  You can record another partner below if your tree keeps multiple active partner links.
+                </p>
+              ) : (
+                <p className="mt-2 text-[var(--color-text-muted)]">
+                  No other people are available to link here yet. Add more people to the workspace, or adjust an
+                  existing partnership from the relevant profile.
+                </p>
+              )}
+            </div>
+          ) : null}
+          {spouseMutation.isError ? (
+            <p className="text-xs text-[var(--color-danger)]" role="alert">
+              {(spouseMutation.error as Error).message}
+            </p>
+          ) : null}
           <label className="flex flex-col gap-1">
             <span className="text-[var(--color-text-muted)]">Find person</span>
             <Input
@@ -1066,6 +1460,51 @@ export function PersonSheet({
               autoComplete="off"
             />
           </label>
+          {spouseSearch.trim() && !spouseTarget && !spouseCreatingNew ? (
+            <div className="rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface-0)] p-3">
+              <p className="text-xs text-[var(--color-text-muted)]">
+                No match, or choose someone not listed yet — create a new workspace profile from what you typed.
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                className="mt-2 w-full"
+                onClick={() => {
+                  const { first, last } = splitLooseFullName(spouseSearch);
+                  setSpouseNewFirst(first);
+                  setSpouseNewLast(last);
+                  setSpouseCreatingNew(true);
+                  setSpouseTarget("");
+                }}
+              >
+                {`Use "${spouseSearch.trim()}" as a new person…`}
+              </Button>
+            </div>
+          ) : null}
+          {spouseCreatingNew ? (
+            <div className="space-y-2 rounded-xl border border-[var(--color-accent)]/35 bg-[var(--color-surface-0)] p-3">
+              <p className="text-xs font-medium text-[var(--color-text)]">New partner profile</p>
+              <label className="flex flex-col gap-1">
+                <span className="text-[var(--color-text-muted)]">First name</span>
+                <Input value={spouseNewFirst} onChange={(e) => setSpouseNewFirst(e.target.value)} autoComplete="off" />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[var(--color-text-muted)]">Last name</span>
+                <Input value={spouseNewLast} onChange={(e) => setSpouseNewLast(e.target.value)} autoComplete="off" />
+              </label>
+              <button
+                type="button"
+                className="text-xs text-[var(--color-text-muted)] underline"
+                onClick={() => {
+                  setSpouseCreatingNew(false);
+                  setSpouseNewFirst("");
+                  setSpouseNewLast("");
+                }}
+              >
+                Pick someone from the list instead
+              </button>
+            </div>
+          ) : null}
           {spouseTarget ? (
             <p className="text-xs text-[var(--color-accent)]">
               Selected:{" "}
@@ -1099,6 +1538,9 @@ export function PersonSheet({
                     }`}
                     onMouseDown={(e) => {
                       e.preventDefault();
+                      setSpouseCreatingNew(false);
+                      setSpouseNewFirst("");
+                      setSpouseNewLast("");
                       setSpouseTarget(p.id);
                     }}
                   >
@@ -1110,13 +1552,19 @@ export function PersonSheet({
           ) : (
             <p className="text-xs text-[var(--color-text-muted)]">
               {spouseOptions.length === 0
-                ? "No one left to link — add more people or end an existing partnership first."
-                : "No names match your search."}
+                ? "No existing people left to link — use “new person” above, or add more profiles to the workspace."
+                : spouseSearch.trim()
+                  ? "No names match this search — use the dashed box above to create someone new."
+                  : "Type to filter, or create a new person from a full name."}
             </p>
           )}
           <label className="flex flex-col gap-1">
             <span className="text-[var(--color-text-muted)]">Relationship</span>
-            <Select value={spouseType} onChange={(e) => setSpouseType(e.target.value as CoupleRelationshipType)}>
+            <Select
+              value={spouseType}
+              disabled={!spouseTarget && !spouseCreatingNew}
+              onChange={(e) => setSpouseType(e.target.value as CoupleRelationshipType)}
+            >
               {COUPLE_TYPES.map((t) => (
                 <option key={t} value={t}>
                   {t.replaceAll("_", " ")}
@@ -1127,7 +1575,10 @@ export function PersonSheet({
           <Button
             type="button"
             className="w-full"
-            disabled={spouseMutation.isPending || !spouseTarget}
+            disabled={
+              spouseMutation.isPending ||
+              !(spouseTarget || (spouseCreatingNew && spouseNewFirst.trim()))
+            }
             onClick={() => spouseMutation.mutate()}
           >
             {spouseMutation.isPending ? "Saving…" : "Create partnership"}
@@ -1144,9 +1595,30 @@ export function PersonSheet({
           setChildLast("");
           setChildPickId(null);
           setChildFamilyName("");
+          childMutation.reset();
         }}
       >
         <div className="space-y-3 text-sm">
+          {childrenLinkedToPerson.length > 0 ? (
+            <div className={existingRelationCalloutClass}>
+              <p className="font-medium text-[var(--color-text)]">Children already linked from this profile</p>
+              <ul className="mt-1 list-inside list-disc space-y-0.5 text-[var(--color-text-muted)]">
+                {childrenLinkedToPerson.map((ch) => (
+                  <li key={ch.id}>
+                    <span className="text-[var(--color-text)]">{displayNameForPerson(ch)}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-[var(--color-text-muted)]">
+                Add another child below (new person or link someone who does not already have parents set).
+              </p>
+            </div>
+          ) : null}
+          {childMutation.isError ? (
+            <p className="text-xs text-[var(--color-danger)]" role="alert">
+              {(childMutation.error as Error).message}
+            </p>
+          ) : null}
           <PersonModalPersonPick
             persons={persons}
             excludedIds={childExcludedIds}
@@ -1171,11 +1643,18 @@ export function PersonSheet({
               workspaceNames={existingFamilyNames}
             />
           ) : null}
+          {pickedChildAlreadyHasParents ? (
+            <p className="text-xs text-[var(--color-danger)]" role="alert">
+              This person already has parents in the tree. Open their profile to change parents, or pick someone else
+              to link as your child.
+            </p>
+          ) : null}
           <Button
             type="button"
             className="w-full"
             disabled={
               childMutation.isPending ||
+              pickedChildAlreadyHasParents ||
               (!childPickId && (!childFirst.trim() || !childLast.trim()))
             }
             onClick={() => childMutation.mutate()}
@@ -1194,9 +1673,44 @@ export function PersonSheet({
           setParentLast("");
           setParentPickId(null);
           setParentFamilyName("");
+          parentMutation.reset();
         }}
       >
         <div className="space-y-3 text-sm">
+          {(parentSlotsDisplay.slot1 || parentSlotsDisplay.slot2) && (
+            <div className={existingRelationCalloutClass}>
+              <p className="font-medium text-[var(--color-text)]">Parents already on this profile</p>
+              <ul className="mt-1 space-y-0.5 text-[var(--color-text-muted)]">
+                <li>
+                  <span className="text-[var(--color-text)]">Parent slot 1:</span>{" "}
+                  {parentSlotsDisplay.slot1
+                    ? displayNameForPerson(parentSlotsDisplay.slot1)
+                    : "— not set —"}
+                </li>
+                <li>
+                  <span className="text-[var(--color-text)]">Parent slot 2:</span>{" "}
+                  {parentSlotsDisplay.slot2
+                    ? displayNameForPerson(parentSlotsDisplay.slot2)
+                    : "— not set —"}
+                </li>
+              </ul>
+              {!canAddParentInModal ? (
+                <p className="mt-2 text-[var(--color-danger)]">
+                  Both parent slots are filled. Remove or change a parent on this profile before adding another here.
+                </p>
+              ) : (
+                <p className="mt-2 text-[var(--color-text-muted)]">
+                  {parentKind === "father" ? "Father" : "Mother"} will fill the next open slot. Type a name or pick an
+                  existing person below.
+                </p>
+              )}
+            </div>
+          )}
+          {parentMutation.isError ? (
+            <p className="text-xs text-[var(--color-danger)]" role="alert">
+              {(parentMutation.error as Error).message}
+            </p>
+          ) : null}
           <PersonModalPersonPick
             persons={persons}
             excludedIds={parentExcludedIds}
@@ -1211,8 +1725,9 @@ export function PersonSheet({
               setParentPickId(p.id);
             }}
             onClearPick={clearParentPick}
+            disabled={!canAddParentInModal}
           />
-          {!parentPickId && person ? (
+          {!parentPickId && person && canAddParentInModal ? (
             <PersonModalFamilyNameField
               listId={parentFamilyNameListId}
               value={parentFamilyName}
@@ -1223,7 +1738,11 @@ export function PersonSheet({
           ) : null}
           <label className="flex flex-col gap-1">
             <span className="text-[var(--color-text-muted)]">Lineage</span>
-            <Select value={parentLineage} onChange={(e) => setParentLineage(e.target.value as LineageType)}>
+            <Select
+              value={parentLineage}
+              disabled={!canAddParentInModal}
+              onChange={(e) => setParentLineage(e.target.value as LineageType)}
+            >
               {LINEAGE_TYPES.map((t) => (
                 <option key={t} value={t}>
                   {t}
@@ -1236,6 +1755,7 @@ export function PersonSheet({
             className="w-full"
             disabled={
               parentMutation.isPending ||
+              !canAddParentInModal ||
               (!parentPickId && (!parentFirst.trim() || !parentLast.trim()))
             }
             onClick={() => parentMutation.mutate()}
@@ -1262,13 +1782,32 @@ export function PersonSheet({
           setSiblingLast("");
           setSiblingPickId(null);
           setSiblingFamilyName("");
+          siblingMutation.reset();
         }}
       >
         <div className="space-y-3 text-sm">
-          <p className="text-[var(--color-text-muted)]">
+          {siblingPersonsSameParents.length > 0 ? (
+            <div className={existingRelationCalloutClass}>
+              <p className="font-medium text-[var(--color-text)]">Sibling(s) already sharing these parents</p>
+              <ul className="mt-1 list-inside list-disc space-y-0.5 text-[var(--color-text-muted)]">
+                {siblingPersonsSameParents.map((s) => (
+                  <li key={s.id}>
+                    <span className="text-[var(--color-text)]">{displayNameForPerson(s)}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-[var(--color-text-muted)]">Add another sibling below.</p>
+            </div>
+          ) : null}
+          {siblingMutation.isError ? (
+            <p className="text-xs text-[var(--color-danger)]" role="alert">
+              {(siblingMutation.error as Error).message}
+            </p>
+          ) : null}
+          <p className="text-xs text-[var(--color-text-muted)]">
             {myChildParentRow?.parent2_id
-              ? "Uses the same two parents as this profile. Change parents on their profile if this is a step- or half-relation."
-              : "Uses the same recorded parent(s) as this profile (half-sibling until a second parent is added). Adjust on their profile if needed."}
+              ? "Same two parents as this profile. Change parents on their profile if this is a step- or half-relation."
+              : "Same parent record as this profile until a second parent is added."}
           </p>
           <PersonModalPersonPick
             persons={persons}
@@ -1298,8 +1837,7 @@ export function PersonSheet({
             type="button"
             className="w-full"
             disabled={
-              siblingMutation.isPending ||
-              (!siblingPickId && (!siblingFirst.trim() || !siblingLast.trim()))
+              siblingMutation.isPending || (!siblingPickId && (!siblingFirst.trim() || !siblingLast.trim()))
             }
             onClick={() => siblingMutation.mutate()}
           >

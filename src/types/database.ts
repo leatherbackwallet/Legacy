@@ -406,6 +406,64 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["invitations"]["Insert"]>;
         Relationships: [];
       };
+      person_edit_access_requests: {
+        Row: {
+          id: string;
+          family_id: string;
+          person_id: string;
+          requester_id: string;
+          request_edit: boolean;
+          request_delete: boolean;
+          message: string | null;
+          status: Database["public"]["Enums"]["person_edit_request_status"];
+          reviewed_by: string | null;
+          reviewed_at: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          family_id: string;
+          person_id: string;
+          requester_id: string;
+          request_edit?: boolean;
+          request_delete?: boolean;
+          message?: string | null;
+          status?: Database["public"]["Enums"]["person_edit_request_status"];
+          reviewed_by?: string | null;
+          reviewed_at?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["person_edit_access_requests"]["Insert"]>;
+        Relationships: [];
+      };
+      person_edit_grants: {
+        Row: {
+          id: string;
+          family_id: string;
+          user_id: string;
+          person_id: string;
+          can_edit: boolean;
+          can_delete: boolean;
+          granted_by: string | null;
+          granted_at: string;
+          revoked_at: string | null;
+          expires_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          family_id: string;
+          user_id: string;
+          person_id: string;
+          can_edit?: boolean;
+          can_delete?: boolean;
+          granted_by?: string | null;
+          granted_at?: string;
+          revoked_at?: string | null;
+          expires_at?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["person_edit_grants"]["Insert"]>;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -416,6 +474,19 @@ export type Database = {
       accept_invitation: {
         Args: { p_token: string };
         Returns: string;
+      };
+      review_person_edit_request: {
+        Args: {
+          p_request_id: string;
+          p_approve: boolean;
+          p_grant_edit: boolean;
+          p_grant_delete: boolean;
+        };
+        Returns: undefined;
+      };
+      cancel_person_edit_request: {
+        Args: { p_request_id: string };
+        Returns: undefined;
       };
     };
     Enums: {
@@ -467,12 +538,16 @@ export type Database = {
         | "merge"
         | "invite"
         | "accept_invite";
+      person_edit_request_status: "pending" | "approved" | "rejected" | "cancelled";
     };
   };
 };
 
 export type PersonRow = Database["public"]["Tables"]["persons"]["Row"];
+export type MediaRow = Database["public"]["Tables"]["media"]["Row"];
 export type FamilyBranchRow = Database["public"]["Tables"]["family_branches"]["Row"];
 export type FamilyBranchMemberRow = Database["public"]["Tables"]["family_branch_members"]["Row"];
 export type CoupleRow = Database["public"]["Tables"]["couple_relationships"]["Row"];
 export type ChildParentRow = Database["public"]["Tables"]["child_parent_relationships"]["Row"];
+export type PersonEditGrantRow = Database["public"]["Tables"]["person_edit_grants"]["Row"];
+export type PersonEditAccessRequestRow = Database["public"]["Tables"]["person_edit_access_requests"]["Row"];

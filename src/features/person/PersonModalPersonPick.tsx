@@ -17,6 +17,8 @@ type PersonModalPersonPickProps = {
   pickedExistingId: string | null;
   onPickExisting: (p: PersonRow) => void;
   onClearPick: () => void;
+  /** When false, name fields and matching list are disabled (e.g. parent slots already full). */
+  disabled?: boolean;
 };
 
 export function PersonModalPersonPick({
@@ -29,6 +31,7 @@ export function PersonModalPersonPick({
   pickedExistingId,
   onPickExisting,
   onClearPick,
+  disabled = false,
 }: PersonModalPersonPickProps) {
   const excluded = useMemo(() => new Set(excludedIds), [excludedIds]);
 
@@ -65,8 +68,18 @@ export function PersonModalPersonPick({
 
   return (
     <div className="space-y-2">
-      <Input placeholder="First name" value={firstName} onChange={(e) => onFirstChange(e.target.value)} />
-      <Input placeholder="Last name" value={lastName} onChange={(e) => onLastChange(e.target.value)} />
+      <Input
+        placeholder="First name"
+        value={firstName}
+        disabled={disabled}
+        onChange={(e) => onFirstChange(e.target.value)}
+      />
+      <Input
+        placeholder="Last name"
+        value={lastName}
+        disabled={disabled}
+        onChange={(e) => onLastChange(e.target.value)}
+      />
       {pickedExistingId ? (
         <p className="text-xs text-[var(--color-accent)]">
           Using an existing profile — save will only add the relationship, not a duplicate person.
@@ -82,10 +95,11 @@ export function PersonModalPersonPick({
             <li key={p.id}>
               <button
                 type="button"
-                className="focus-ring w-full px-3 py-2 text-left hover:bg-[var(--color-surface-2)]"
+                disabled={disabled}
+                className="focus-ring w-full px-3 py-2 text-left hover:bg-[var(--color-surface-2)] disabled:opacity-50"
                 onMouseDown={(e) => {
                   e.preventDefault();
-                  onPickExisting(p);
+                  if (!disabled) onPickExisting(p);
                 }}
               >
                 {displayNameForPerson(p)}

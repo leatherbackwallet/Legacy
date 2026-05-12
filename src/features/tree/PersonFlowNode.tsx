@@ -2,17 +2,35 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { PersonNodeData } from "@/features/tree/buildLayout";
 import { clanCardTint } from "@/lib/familyCardColors";
 
+const handleDot =
+  "!h-2 !w-2 !min-h-0 !min-w-0 !border-0 shadow-[0_0_0_1px_var(--color-surface-2)] !bg-[var(--color-border)]";
+
 export function PersonFlowNode({ data, selected }: NodeProps) {
-  const { person, label, floating } = data as PersonNodeData;
+  const {
+    person,
+    label,
+    floating,
+    searchDimmed,
+    searchActive,
+    edgeEndpointHighlight,
+    edgeDimmed,
+  } = data as PersonNodeData;
   const clanStyle = !floating ? clanCardTint(person.family_name) : undefined;
   const baseBorder = selected ? "border-[var(--color-accent)]" : clanStyle ? "border" : "border-[var(--color-border)]";
   const isLiving = person.living_status === "living";
+  const searchMatch = Boolean(searchActive && !searchDimmed);
+  const edgeBright = Boolean(edgeEndpointHighlight);
+  const bright = searchMatch || edgeBright;
+  const fade = !bright && ((searchActive && searchDimmed) || edgeDimmed);
+  const floatingClass = floating ? "border-dashed" : "";
+  const opacityClass = fade ? "opacity-[0.28]" : !searchActive && floating ? "opacity-95" : "";
 
   return (
     <div
-      className={`relative w-[180px] rounded-xl border bg-[var(--color-surface-2)] p-3 shadow-sm ${baseBorder} ${
+      title="Click for profile summary. Double-click to edit."
+      className={`relative w-[180px] rounded-2xl border bg-[var(--color-surface-2)] p-3 shadow-sm ring-1 ring-[var(--color-border)]/25 transition-[opacity,transform,box-shadow] duration-150 ${baseBorder} ${
         selected ? "ring-2 ring-[var(--color-accent)]/40" : ""
-      } ${floating ? "border-dashed opacity-95" : ""}`}
+      } ${bright ? "z-10 scale-[1.02] ring-2 ring-[var(--color-accent)]/55 shadow-md" : ""} ${floatingClass} ${opacityClass}`}
       style={
         selected && clanStyle
           ? { background: clanStyle.background }
@@ -28,12 +46,25 @@ export function PersonFlowNode({ data, selected }: NodeProps) {
           aria-label="Living"
         />
       ) : null}
-      <Handle type="target" position={Position.Top} className="!bg-[var(--color-border)]" />
       <Handle
-        id="spouse-in"
+        id="from-parents"
+        type="target"
+        position={Position.Top}
+        className={`${handleDot} !left-1/2 !top-0 !-translate-x-1/2`}
+      />
+      <Handle
+        id="left-in"
         type="target"
         position={Position.Left}
-        className="!h-2 !w-2 !min-h-0 !min-w-0 !border-0 !bg-[var(--color-border)]"
+        style={{ top: "40%" }}
+        className={`${handleDot} !left-0 !-translate-y-1/2`}
+      />
+      <Handle
+        id="left-out"
+        type="source"
+        position={Position.Left}
+        style={{ top: "62%" }}
+        className={`${handleDot} !left-0 !-translate-y-1/2`}
       />
       <div className="flex items-center gap-2">
         {person.profile_photo_url ? (
@@ -66,12 +97,25 @@ export function PersonFlowNode({ data, selected }: NodeProps) {
         </div>
       </div>
       <Handle
-        id="spouse-out"
+        id="right-in"
+        type="target"
+        position={Position.Right}
+        style={{ top: "40%" }}
+        className={`${handleDot} !right-0 !translate-x-0 !-translate-y-1/2`}
+      />
+      <Handle
+        id="right-out"
         type="source"
         position={Position.Right}
-        className="!h-2 !w-2 !min-h-0 !min-w-0 !border-0 !bg-[var(--color-border)]"
+        style={{ top: "62%" }}
+        className={`${handleDot} !right-0 !translate-x-0 !-translate-y-1/2`}
       />
-      <Handle type="source" position={Position.Bottom} className="!bg-[var(--color-border)]" />
+      <Handle
+        id="to-children"
+        type="source"
+        position={Position.Bottom}
+        className={`${handleDot} !bottom-0 !left-1/2 !-translate-x-1/2`}
+      />
     </div>
   );
 }

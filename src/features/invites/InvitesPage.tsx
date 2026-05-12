@@ -7,6 +7,8 @@ import { Select } from "@/components/ui/Select";
 import { supabase } from "@/lib/supabaseClient";
 import { writeAuditLog } from "@/lib/auditLog";
 import { FAMILY_ROLES, type FamilyRole } from "@/constants/domain";
+
+const INVITE_ROLES = FAMILY_ROLES.filter((r) => r !== "owner");
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useFamilyWorkspace } from "@/hooks/useFamilyWorkspace";
 import { canManageInvites } from "@/utils/role";
@@ -110,9 +112,9 @@ export function InvitesPage() {
         <label className="flex flex-col gap-1 text-sm">
           <span className="text-[var(--color-text-muted)]">Role</span>
           <Select value={role} onChange={(e) => setRole(e.target.value as FamilyRole)}>
-            {FAMILY_ROLES.map((r) => (
+            {INVITE_ROLES.map((r) => (
               <option key={r} value={r}>
-                {r}
+                {r === "family_admin" ? "family_admin (tree link admin)" : r}
               </option>
             ))}
           </Select>

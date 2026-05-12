@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Card } from "@/components/ui/Card";
 
 export function EmptyState({
   title,
@@ -10,10 +11,10 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-start gap-2 rounded-xl border border-dashed border-[var(--color-border)] bg-[var(--color-surface-1)] p-6">
-      <h3 className="text-base font-semibold text-[var(--color-text)]">{title}</h3>
-      <p className="text-sm text-[var(--color-text-muted)]">{description}</p>
-      {action ? <div className="mt-2">{action}</div> : null}
-    </div>
+    <Card dashed padding={false} className="flex flex-col items-start gap-2 p-6 sm:p-8">
+      <h3 className="text-base font-semibold tracking-tight text-[var(--color-text)]">{title}</h3>
+      <p className="max-w-prose text-sm leading-relaxed text-[var(--color-text-muted)]">{description}</p>
+      {action ? <div className="mt-1">{action}</div> : null}
+    </Card>
   );
 }

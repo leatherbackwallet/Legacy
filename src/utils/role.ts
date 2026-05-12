@@ -20,6 +20,11 @@ export function canManageInvites(role: FamilyRole): boolean {
   return role === "owner";
 }
 
+/** Owner (superadmin) or designated family admins may change or remove tree links (partners, parents, children). */
+export function canManageFamilyRelations(role: FamilyRole): boolean {
+  return role === "owner" || role === "family_admin";
+}
+
 export function canDeletePerson(role: FamilyRole): boolean {
   return role === "owner";
 }
